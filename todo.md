@@ -1,4 +1,4 @@
-# TODO — Ángel × LoveMakeup (estado del día: 2026-10-22)
+# TODO — Ángel × LoveMakeup (estado del día: 2026-11-25)
 
 > Congelación del estado al cerrar la sesión de integración en la VM (Ubuntu 26.04 en Termux proot).
 > Este archivo va versionado (no está en `.gitignore`): continúa desde la PC con este checklist.
@@ -6,7 +6,11 @@
 > **Actualización de la tarde (PC Windows)**: entorno local completo funcionando — ver "Hecho hoy".
 > **22-10 (VM)**: fase de visión en marcha — fotos en `/api/chat` con `qwen/qwen3-vl-30b-a3b-instruct` (un solo modelo multimodal para texto y fotos; la descripción entra al embedding `bge-m3` y al prompt). Pendiente e2e con fotos en la PC.
 > **22-10 (PC)**: ítem 7 del plan PC aplicado y probado — tablas + GRANTs + 10 fichas + seed + e2e de memoria y fichas; umbral de conocimiento calibrado 0.45 → 0.55.
+<<<<<<< HEAD
+> **18-11 (PC)**: base de conocimiento experta de cosmetología — ver "Hecho hoy".
+=======
 > **19-11 (PC)**: reindexación automática/bajo demanda implementada en Ángel y conectada al CRUD PHP; pendiente validar en ejecución con la MariaDB/OpenRouter del entorno.
+>>>>>>> c1375e15d5f279e18f3438b372081282fcffb440
 
 ## Mapa rápido
 
@@ -17,7 +21,19 @@
 
 ## ✅ Hecho hoy (no repetir)
 
+<<<<<<< HEAD
+- [x] **(25-11, PC) Congelación por fila: el chat ya no cae con productos sin indexar**: `db.buscar_productos` lanzaba `CatalogoSinIndexarError` (503 TOTAL para todos los clientes) si había UN solo activo sin `embedding` — y como `seed.py` inserta primero sin vector, cualquier reindex en horario de tráfico tumbaba el chat durante toda la corrida. Ahora los pendientes quedan **congelados** (la búsqueda ya los excluía con `ai.embedding IS NOT NULL`: sin vector no hay coseno posible) y el 503 solo salta si los pendientes superan `UMBRAL_SIN_INDEXAR` (0.5 del catálogo activo, en `config.py`: dump fresco o cambio de embeddings sin reindexar). `pytest` 12/12. Pendiente del mismo plan: worker de inactividad dentro de la app (mata el "doble pull" del reindex externo), `texto_hash` para detectar productos editados y `pendientes_indexar` en `/health`
+
+- [x] **(18-11, PC) Base de conocimiento EXPERTA de cosmetología**: `angel_conocimiento` pasó de 10 a **42 fichas activas** con `BD/angel_conocimiento_experto.sql` (nuevo, 32 fichas re-ejecutables con `NOT EXISTS` por tema; no borra nada y funciona con el usuario `angel` sin permiso DELETE). Cobertura: piel madura/anti-edad (criterio del negocio: las bases secas marcan las arrugas, conviene base humectante de acabado luminoso — más polvos y arrugas, ojeras y correctores, labiales, párpados, cejas, rubor), tipos de piel (grasa, seca vs. deshidratada, mixta, sensible/rosácea, acné), tono/subtonos y oxidación de la base, teoría de color de correctores, acabados y texturas de base, ingredientes activos (hialurónico, niacinamida, vitamina C, retinol, salicílico), técnica y rutina (orden, primer de ojos, fijación en clima caluroso, esponja vs. brocha, errores comunes), manchas/SPF y límites de seguridad (cuándo derivar a dermatólogo). Aplicado a MariaDB-Angel local y **42/42 vectorizadas** con `seed.py conocimiento`. Cambios de código: `CONOCIMIENTO_TOP` 3 → **5** (dos temas por consulta se quedaban sin ficha), `SYSTEM_PROMPT` pide razonar como cosmetóloga explicando el porqué técnico, y `nlp.py` amplió diccionarios (`arrugas` += arruguitas/antiarrugas/líneas finas/madura/edad; nueva necesidad `ojeras`; `acne` += granito/barrito/espinilla; `sensible` += rosácea) para que el perfil refuerce el embedding. **Pendiente de sync al hosting**: ejecutar el SQL en phpMyAdmin + `seed.py conocimiento` + subir el código
+
+## 🔜 Pendiente — IAngel / entornos (añadido 18-11)
+
+- [ ] **Sync de la base experta al hosting**: phpMyAdmin (base `u417714339_Lovemakeupbd`) → pegar `BD/angel_conocimiento_experto.sql` → `python seed.py conocimiento` apuntando al hosting (o regenerar ahí). Sin esto, Ángel en producción sigue con las 10 fichas viejas
+- [x] **(18-11, PC) Política de devoluciones ajustada (decisión del negocio: no devoluciones de dinero, sí cambio por defectuoso)**: la ficha 'Garantía de productos' (id 3) se renombró a **'Devoluciones, cambios y garantía'** ("no se hacen devoluciones de dinero: ventas finales; por garantía sí cambia lo defectuoso en 5 días con foto y factura") y se añadió la ficha **'Producto defectuoso al recibir'** (id 43) como gancho semántico propio — el diagnóstico con bge-m3 mostró que "me llegó una base defectuosa" dejaba la ficha de política fuera del top-5 (0.512, rank 6) y la ficha dedicada la sube a **#1 (0.435)**. Ambas plantillas actualizadas en `BD/angel_chat.sql` y `BD/bd.sql`; **43 fichas activas re-vectorizadas**; `pytest` 12/12
+
+=======
 - [x] **Reindexación automática y bajo demanda (19-11)**: `seed.py` ahora ofrece funciones reutilizables para productos completos/por ID y conocimiento completo/por IDs/solo pendientes, manteniendo CLI; `POST /api/reindexar` verifica JWT más `scope=angel:reindex`; PHP añade `controlador/api/reindexar_angel.php`, protegido por sesión, rol administrador y permiso del módulo Productos. El CRUD reindexa el producto luego de crear/editar (si Ángel falla, conserva el guardado e informa que queda pendiente). Cómo invocarlo desde el panel y ejemplos JSON están en `README.md`. Falta smoke-test con el servicio y OpenRouter reales.
+>>>>>>> c1375e15d5f279e18f3438b372081282fcffb440
 - [x] **RS256 en IAngel**: `config.py` (`JWT_ALGORITHM=RS256` por defecto + `JWT_PUBLIC_KEY`; `jwt_secret` queda como modo legado HS256), `auth.py` (verifica la firma leyendo el PEM), `test_api.py` con par RSA efímero → `pytest` **7/7 verde** (válido/inválido/expirado/sin token + NLP + dimensiones)
 - [x] **RS256 desde el lado PHP ya existía**: `login.php`, `issue_jwt.php` y ~8 APIs firman/verifican con `config/jwt_{private,public}.pem` (openssl_sign SHA256); no hay secreto compartido HS256 que sincronizar
 - [x] **LLM de pago**: `qwen/qwen3-30b-a3b-instruct-2507` (instructivo, sin razonamiento) y `LLM_TIMEOUT_SECONDS=6.0`

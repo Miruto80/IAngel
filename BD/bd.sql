@@ -379,7 +379,8 @@ CREATE TABLE IF NOT EXISTS `angel_chat_mensaje` (
 -- INSERT INTO `angel_conocimiento` (`tema`, `tipo`, `contenido`) VALUES
 -- ('Envíos a Barquisimeto', 'envio', 'Hacemos envíos a todo el país; en Barquisimeto la entrega es en 24 horas y fuera de la ciudad en 48 a 72 horas.'),
 -- ('Horario de atención', 'politica', 'Atendemos de lunes a sábado de 8:00 am a 6:00 pm por WhatsApp y por el chat de la web.'),
--- ('Garantía de productos', 'politica', 'Todos los productos son originales; si llega defectuoso se cambia en 5 días presentando foto y factura.');
+-- ('Devoluciones, cambios y garantía', 'politica', 'La tienda no hace devoluciones de dinero: todas las ventas son finales y los productos son originales y sellados. Por garantía, si un producto llega defectuoso o dañado sí se cambia en los primeros 5 días presentando foto y factura; revisa tu pedido al recibirlo.'),
+-- ('Producto defectuoso al recibir', 'politica', 'Si un producto llega defectuoso o dañado, se cambia por garantía en los primeros 5 días presentando foto y factura; revisa tu pedido al recibirlo. Sin devoluciones de dinero.');
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;

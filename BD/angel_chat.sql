@@ -5,10 +5,14 @@
 
 -- 1) Fichas de conocimiento curadas: el equipo las escribe a mano en
 --    phpMyAdmin y luego las vectoriza `python seed.py conocimiento`.
+--    Las fichas EXPERTAS de cosmetología (piel madura, acabados, ingredientes,
+--    teoría de color, técnica) viven en BD/angel_conocimiento_experto.sql:
+--    script re-ejecutable (INSERT con NOT EXISTS por tema), aplicar y luego
+--    correr `python seed.py conocimiento`.
 CREATE TABLE IF NOT EXISTS angel_conocimiento (
     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     tema VARCHAR(80) NOT NULL COMMENT 'Título corto de la ficha',
-    tipo VARCHAR(20) NOT NULL DEFAULT 'faq' COMMENT 'faq|envio|politica|uso|tip',
+    tipo VARCHAR(20) NOT NULL DEFAULT 'faq' COMMENT 'faq|envio|politica|uso|tip|experto',
     contenido TEXT NOT NULL COMMENT 'Lo que Ángel puede consultar verificada',
     embedding VECTOR(1024) NULL COMMENT 'bge-m3; lo llena seed.py, no a mano',
     activo TINYINT(1) NOT NULL DEFAULT 1 COMMENT '0 = ficha desactivada sin borrarla',
@@ -47,4 +51,5 @@ CREATE TABLE IF NOT EXISTS angel_chat_mensaje (
 -- INSERT INTO angel_conocimiento (tema, tipo, contenido) VALUES
 -- ('Envíos a Barquisimeto', 'envio', 'Hacemos envíos a todo el país; en Barquisimeto la entrega es en 24 horas y fuera de la ciudad en 48 a 72 horas.'),
 -- ('Horario de atención', 'politica', 'Atendemos de lunes a sábado de 8:00 am a 6:00 pm por WhatsApp y por el chat de la web.'),
--- ('Garantía de productos', 'politica', 'Todos los productos son originales; si llega defectuoso se cambia en 5 días presentando foto y factura.');
+-- ('Devoluciones, cambios y garantía', 'politica', 'La tienda no hace devoluciones de dinero: todas las ventas son finales y los productos son originales y sellados. Por garantía, si un producto llega defectuoso o dañado sí se cambia en los primeros 5 días presentando foto y factura; revisa tu pedido al recibirlo.'),
+-- ('Producto defectuoso al recibir', 'politica', 'Si un producto llega defectuoso o dañado, se cambia por garantía en los primeros 5 días presentando foto y factura; revisa tu pedido al recibirlo. Sin devoluciones de dinero.');

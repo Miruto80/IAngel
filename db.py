@@ -4,6 +4,7 @@ La búsqueda semántica es nativa de la base (tipo VECTOR + VEC_DISTANCE_COSINE)
 requiere MariaDB 11.7+.
 """
 import json
+import logging
 
 import aiomysql
 
@@ -11,6 +12,8 @@ from config import get_settings
 from schemas import MensajeHistorial, PerfilDetectado, Producto
 
 _pool: aiomysql.Pool | None = None
+
+log = logging.getLogger("angel.db")
 
 
 class CatalogoSinIndexarError(RuntimeError):
@@ -64,7 +67,9 @@ async def buscar_productos(
 
     La similitud la calcula la propia base comparando `ai.embedding` con el
     vector de la consulta; retorna atributos reales, sin inventar precios ni
-    disponibilidad.
+    disponibilidad. Los productos activos sin embedding quedan congelados
+    (excluidos por `ai.embedding IS NOT NULL`); solo si los pendientes superan
+    `umbral_sin_indexar` del catálogo activo se lanza CatalogoSinIndexarError.
     """
     if _pool is None:
         raise RuntimeError("El pool de base de datos no está inicializado")
@@ -109,19 +114,34 @@ async def buscar_productos(
     """
     condiciones = " AND ".join(where)
 
+    # Congelación por fila: los productos activos sin embedding quedan
+    # excluidos de la búsqueda de abajo (`ai.embedding IS NOT NULL`) y el chat
+    # sigue funcionando con el resto. Solo se lanza 503 cuando los pendientes
+    # superan UMBRAL_SIN_INDEXAR del catálogo activo: dump recién importado o
+    # cambio de EMBEDDING_MODEL sin reindexar (recomendar desde un subconjunto
+    # mínimo sería peor que fallar).
     async with _pool.acquire() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                f"""SELECT COUNT(*)
-                    {joins}
-                    WHERE {condiciones}
-                      AND (ai.id_producto IS NULL OR ai.embedding IS NULL)""",
-                params,
+                """SELECT SUM(p.estatus = 1) AS total,
+                          SUM(p.estatus = 1
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM angel_producto_ai ai
+                                  WHERE ai.id_producto = p.id_producto
+                                    AND ai.embedding IS NOT NULL)) AS sin_indexar
+                   FROM producto p"""
             )
-            (sin_indexar,) = await cur.fetchone()
-        if sin_indexar:
+            total, sin_indexar = await cur.fetchone()
+        if total and sin_indexar / total > s.umbral_sin_indexar:
             raise CatalogoSinIndexarError(
-                "Hay productos activos sin embedding; ejecute `python seed.py reindex`"
+                f"{sin_indexar} de {total} productos activos sin embedding; "
+                "ejecute `python seed.py reindex`"
+            )
+        if sin_indexar:
+            log.info(
+                "Catálogo parcial: %d de %d productos congelados a la espera de indexado",
+                sin_indexar,
+                total,
             )
 
         async with conn.cursor(aiomysql.DictCursor) as cur:

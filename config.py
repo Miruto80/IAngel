@@ -47,12 +47,23 @@ class Settings(BaseSettings):
     historial_prompt: int = 8        # turnos máx (ida+vuelta) en el prompt
     historial_guardar: int = 50      # mensajes conservados por usuario
     guardar_anon: bool = False       # invitados (sub anon_*) no se guardan
-    conocimiento_top: int = 3        # fichas internas inyectadas al prompt
+    # 5 fichas (antes 3): con la base experta ampliada (~42 fichas de
+    # cosmetología) 3 quedaban cortas cuando la consulta toca dos temas a la
+    # vez (p. ej. piel madura + base + polvos). El SYSTEM_PROMPT decide cuáles
+    # aplican, y el umbral de abajo filtra el ruido.
+    conocimiento_top: int = 5        # fichas internas inyectadas al prompt
     # Umbral coseno para usar una ficha. Calibrado con bge-m3 el 22-10: las
     # fichas pertinentes quedan ~0.4-0.5 y el ruido arranca ~0.51+; con 0.45
     # quedaban fuera fichas correctas (la de envíos medía 0.507). El
     # SYSTEM_PROMPT ya indica al modelo usar cada ficha solo si encaja.
     conocimiento_distancia_max: float = 0.55
+
+    # Congelación por fila: los productos activos sin embedding quedan
+    # excluidos de la búsqueda (invisibles para Ángel) y el chat sigue con el
+    # resto del catálogo. Solo se lanza 503 cuando los pendientes superan esta
+    # proporción del catálogo activo (dump recién importado o cambio de
+    # EMBEDDING_MODEL sin reindexar).
+    umbral_sin_indexar: float = 0.5
 
     cors_origins: str = "http://localhost,http://127.0.0.1"
 
