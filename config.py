@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     # EMBEDDING_MODEL sin reindexar).
     umbral_sin_indexar: float = 0.5
 
+    # Worker de indexado automático (sustituye al reindexado externo): una
+    # tarea de fondo en main.py revisa la cola de congelados (embedding NULL)
+    # y los indexa con la MISMA pool de db.py, una llamada OpenRouter por
+    # producto, solo cuando la app lleva worker_inactividad_segundos sin
+    # atender peticiones. seed.py queda como herramienta manual (carga
+    # inicial, un producto puntual o cambio de modelo de embeddings).
+    worker_activo: bool = True
+    worker_intervalo_segundos: int = 300      # cada cuánto despierta a mirar la cola
+    worker_inactividad_segundos: int = 600    # reposo requerido para actuar
+    worker_lote: int = 10                     # máx. productos por pasada
+
     cors_origins: str = "http://localhost,http://127.0.0.1"
 
 

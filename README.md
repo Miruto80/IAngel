@@ -77,7 +77,8 @@ a indexar: la conversión directa no existe. El usuario de ejecución necesita `
 en `producto`, `categoria` y `marca`, y `SELECT`, `INSERT` y `UPDATE` en
 `angel_producto_ai`; los `GRANT` de ejemplo están comentados en `BD/schema.sql`.
 
-Indexa los productos activos existentes:
+Indexa los productos activos existentes (el worker lo hace solo; `seed.py`
+es la herramienta manual):
 
 ```powershell
 python seed.py reindex
@@ -88,11 +89,20 @@ python seed.py conocimiento --pendientes
 python seed.py todo
 ```
 
-El comando usa una llamada de embeddings a OpenRouter (baai/bge-m3,
-1024 dimensiones) por producto. Vuelve a ejecutarlo al agregar productos o
-cambiar su descripción, categoría o marca. Un ID explícito vuelve a calcular
-el embedding aunque ya exista; `--pendientes` solo selecciona fichas activas
-con `embedding IS NULL`.
+**Indexado automático (worker)**: mientras `uvicorn` corre, una tarea de
+fondo indexa sola los productos activos sin embedding (congelados). Despierta
+cada `WORKER_INTERVALO_SEGUNDOS` y solo actúa si la app lleva
+`WORKER_INACTIVIDAD_SEGUNDOS` sin atender chats: usa la misma conexión de la
+aplicación y una llamada a OpenRouter por producto. `/health` expone
+`pendientes_indexar` para vigilar la cola. Se configura con `WORKER_ACTIVO`,
+`WORKER_INTERVALO_SEGUNDOS`, `WORKER_INACTIVIDAD_SEGUNDOS` y `WORKER_LOTE` en
+`.env`; no requiere cron ni procesos extra.
+
+El comando manual usa una llamada de embeddings a OpenRouter (baai/bge-m3,
+1024 dimensiones) por producto. Queda para la carga inicial, reindexar un ID
+puntual (producto editado o campo auxiliar cambiado) o cambiar de modelo de
+embeddings. Un ID explícito vuelve a calcular el embedding aunque ya exista;
+`--pendientes` solo selecciona fichas activas con `embedding IS NULL`.
 Para completar las recomendaciones por tipo de piel e ingredientes, rellena
 los campos auxiliares con información verificada, por ejemplo:
 
@@ -103,7 +113,8 @@ SET tipo_piel = 'grasa,mixta',
 WHERE id_producto = 12;
 ```
 
-Después de editar esos atributos, vuelve a indexar.
+Después de editar esos atributos, vuelve a indexar ese ID (el worker no
+detecta ediciones: solo indexa filas sin embedding).
 
 ## Ejecutar y comprobar
 
@@ -111,7 +122,8 @@ Después de editar esos atributos, vuelve a indexar.
 uvicorn main:app --reload --port 8000
 ```
 
-- `GET http://127.0.0.1:8000/health`: comprueba el acceso a MariaDB.
+- `GET http://127.0.0.1:8000/health`: comprueba el acceso a MariaDB y expone
+  `pendientes_indexar` (la cola del worker).
 - `POST http://127.0.0.1:8000/api/chat`: endpoint protegido por JWT.
 - `POST http://127.0.0.1:8000/api/reindexar`: endpoint protegido por JWT de
   reindexación; requiere además el alcance `angel:reindex`.
@@ -166,7 +178,9 @@ no pueden iniciar reindexaciones.
 
 El CRUD de productos reindexa automáticamente solo el ID creado o editado.
 Si Ángel no está disponible, el guardado del producto se conserva y la
-respuesta del CRUD indica que la reindexación quedó pendiente. Para la
+respuesta del CRUD indica que la reindexación quedó pendiente. Si el CRUD no
+llega a reindexar (o se desactiva esa llamada), el worker de fondo de Ángel
+indexa el producto igualmente en el próximo hueco de inactividad. Para la
 sincronización de conocimientos, el panel puede hacer un `POST` del mismo
 origen al endpoint PHP, por ejemplo:
 

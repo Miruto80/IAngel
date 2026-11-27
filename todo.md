@@ -1,4 +1,4 @@
-# TODO — Ángel × LoveMakeup (estado del día: 2026-11-25)
+# TODO — Ángel × LoveMakeup (estado del día: 2026-11-26)
 
 > Congelación del estado al cerrar la sesión de integración en la VM (Ubuntu 26.04 en Termux proot).
 > Este archivo va versionado (no está en `.gitignore`): continúa desde la PC con este checklist.
@@ -6,11 +6,9 @@
 > **Actualización de la tarde (PC Windows)**: entorno local completo funcionando — ver "Hecho hoy".
 > **22-10 (VM)**: fase de visión en marcha — fotos en `/api/chat` con `qwen/qwen3-vl-30b-a3b-instruct` (un solo modelo multimodal para texto y fotos; la descripción entra al embedding `bge-m3` y al prompt). Pendiente e2e con fotos en la PC.
 > **22-10 (PC)**: ítem 7 del plan PC aplicado y probado — tablas + GRANTs + 10 fichas + seed + e2e de memoria y fichas; umbral de conocimiento calibrado 0.45 → 0.55.
-<<<<<<< HEAD
 > **18-11 (PC)**: base de conocimiento experta de cosmetología — ver "Hecho hoy".
-=======
 > **19-11 (PC)**: reindexación automática/bajo demanda implementada en Ángel y conectada al CRUD PHP; pendiente validar en ejecución con la MariaDB/OpenRouter del entorno.
->>>>>>> c1375e15d5f279e18f3438b372081282fcffb440
+> **26-11 (PC)**: worker de indexado automático en reposo — ver "Hecho hoy".
 
 ## Mapa rápido
 
@@ -20,6 +18,8 @@
 | **Lovemakeup-3.0** (PHP tienda) | VM `/root/Lovemakeup-3.0` (rama `Local`) | `chat.php` y llave A en disco; falta commit de la pública + passconfig + despliegue (no hay clon en la PC) |
 
 ## ✅ Hecho hoy (no repetir)
+
+- [x] **(26-11, PC) Worker de indexado automático (sustituye al reindexado externo)**: tarea async en el `lifespan` de `main.py` (`WORKER_ACTIVO=true`); despierta cada `WORKER_INTERVALO_SEGUNDOS` (300) y solo indexa si la app lleva `WORKER_INACTIVIDAD_SEGUNDOS` (600) sin atender `/api/chat` ni `/api/reindexar` (timestamp en memoria, re-chequeo por producto: si vuelve el tráfico, corta la pasada). Toma los congelados de la cola implícita (`db.traer_pendientes`: LEFT JOIN + `embedding IS NULL`, hasta `WORKER_LOTE`=10, orden por ID) y los indexa con la MISMA pool de `db.py` (`db.guardar_embedding`, upsert atómico: la fila entra CON vector, nunca NULL) reutilizando `seed.embed` — cero conexiones dedicadas, adiós doble pull. `/health` expone `pendientes_indexar`. Nuevo `seed.texto_de_producto` como contrato compartido del texto de embedding (seed.py y worker; test de contrato incluido). Errores del worker: log + corte de pasada (backoff natural), jamás tocan al chat. `pytest` 24/24. Falta: desplegar en el VPS (reiniciar uvicorn — settings cacheados), `texto_hash` para detectar ediciones (fase 2) y borrar el backup git local con el secreto (`git branch -D backup-antes-limpieza`) cuando ya no haga falta.
 
 <<<<<<< HEAD
 - [x] **(25-11, PC) Congelación por fila: el chat ya no cae con productos sin indexar**: `db.buscar_productos` lanzaba `CatalogoSinIndexarError` (503 TOTAL para todos los clientes) si había UN solo activo sin `embedding` — y como `seed.py` inserta primero sin vector, cualquier reindex en horario de tráfico tumbaba el chat durante toda la corrida. Ahora los pendientes quedan **congelados** (la búsqueda ya los excluía con `ai.embedding IS NOT NULL`: sin vector no hay coseno posible) y el 503 solo salta si los pendientes superan `UMBRAL_SIN_INDEXAR` (0.5 del catálogo activo, en `config.py`: dump fresco o cambio de embeddings sin reindexar). `pytest` 12/12. Pendiente del mismo plan: worker de inactividad dentro de la app (mata el "doble pull" del reindex externo), `texto_hash` para detectar productos editados y `pendientes_indexar` en `/health`

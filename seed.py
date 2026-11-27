@@ -61,6 +61,28 @@ async def cerrar_cliente() -> None:
         await client.close()
 
 
+def texto_de_producto(
+    nombre: str | None,
+    descripcion: str | None,
+    categoria: str | None,
+    marca: str | None,
+    piel: str | None,
+    activos: str | None,
+) -> str:
+    """Texto canónico que se convierte en el embedding del producto.
+
+    seed.py (CLI y API) y el worker de fondo de main.py comparten este
+    formato: si cambia, hay que reindexar TODO el catálogo para no mezclar
+    estilos de vector (la búsqueda compara la consulta contra estos vectores).
+    """
+    return (
+        f"{nombre or ''}. Categoría: {categoria or ''}. "
+        f"Marca: {marca or ''}. Tipo de piel: {piel or ''}. "
+        f"Ingredientes activos: {activos or ''}. "
+        f"{descripcion or ''}"
+    )
+
+
 async def indexar_conocimiento(
     conn,
     ids: list[int] | None = None,
@@ -164,11 +186,8 @@ async def indexar_productos(conn, producto_id: int | None = None) -> int:
         procesados = 0
         for pid, nombre, descripcion, categoria, marca, piel, activos in productos:
             try:
-                texto = (
-                    f"{nombre or ''}. Categoría: {categoria or ''}. "
-                    f"Marca: {marca or ''}. Tipo de piel: {piel or ''}. "
-                    f"Ingredientes activos: {activos or ''}. "
-                    f"{descripcion or ''}"
+                texto = texto_de_producto(
+                    nombre, descripcion, categoria, marca, piel, activos
                 )
                 vector = await embed(texto)
                 await cur.execute(

@@ -52,6 +52,68 @@ async def close_pool() -> None:
         await _pool.wait_closed()
 
 
+# --- Cola de indexado (worker de fondo) --------------------------------------
+
+async def contar_pendientes() -> int:
+    """Productos activos sin embedding: la cola implícita del worker."""
+    if _pool is None:
+        raise RuntimeError("El pool de base de datos no está inicializado")
+    async with _pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """SELECT COUNT(*) FROM producto p
+                   WHERE p.estatus = 1
+                     AND NOT EXISTS (
+                         SELECT 1 FROM angel_producto_ai ai
+                         WHERE ai.id_producto = p.id_producto
+                           AND ai.embedding IS NOT NULL)"""
+            )
+            (pendientes,) = await cur.fetchone()
+    return int(pendientes or 0)
+
+
+async def traer_pendientes(limite: int) -> list[dict]:
+    """Primeros `limite` productos congelados con los datos del embedding.
+
+    LEFT JOIN + NULL cubre tanto productos sin fila en angel_producto_ai
+    (altas nuevas) como filas creadas sin vector. Orden estable por ID para
+    que las pasadas del worker avancen de forma determinista.
+    """
+    if _pool is None:
+        raise RuntimeError("El pool de base de datos no está inicializado")
+    async with _pool.acquire() as conn:
+        async with conn.cursor(aiomysql.DictCursor) as cur:
+            await cur.execute(
+                """SELECT p.id_producto, p.nombre, p.descripcion,
+                          c.nombre AS categoria, m.nombre AS marca,
+                          ai.tipo_piel, ai.ingredientes_activos
+                   FROM producto p
+                   LEFT JOIN categoria c ON c.id_categoria = p.id_categoria
+                   LEFT JOIN marca m ON m.id_marca = p.id_marca
+                   LEFT JOIN angel_producto_ai ai ON ai.id_producto = p.id_producto
+                   WHERE p.estatus = 1
+                     AND (ai.id_producto IS NULL OR ai.embedding IS NULL)
+                   ORDER BY p.id_producto
+                   LIMIT %s""",
+                (limite,),
+            )
+            return list(await cur.fetchall())
+
+
+async def guardar_embedding(id_producto: int, vector: list[float]) -> None:
+    """Upsert atómico del vector: la fila entra CON embedding, nunca NULL."""
+    if _pool is None:
+        raise RuntimeError("El pool de base de datos no está inicializado")
+    async with _pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """INSERT INTO angel_producto_ai (id_producto, embedding)
+                   VALUES (%s, VEC_FromText(%s))
+                   ON DUPLICATE KEY UPDATE embedding = VALUES(embedding)""",
+                (id_producto, embedding_a_texto(vector)),
+            )
+
+
 def embedding_a_texto(vec: list[float]) -> str:
     """Serializa el vector como texto `[...]`, formato que acepta VEC_FromText."""
     esperado = get_settings().embedding_dim

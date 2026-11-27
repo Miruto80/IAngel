@@ -378,3 +378,75 @@ def test_quita_asteriscos_de_negritas_markdown():
     assert "*" not in resultado
     assert "Polvo suelto premium de Salome" in resultado
     assert "Polvo sencillo de Salome" in resultado
+
+
+def test_texto_de_producto_es_el_contrato_compartido():
+    # seed.py (CLI/API) y el worker de main.py generan el MISMO texto:
+    # cambiarlo alteraría los vectores existentes del catálogo.
+    texto = seed.texto_de_producto(
+        "Base Matte", "Alta cobertura", "Base", "Salome", "grasa", "niacinamida"
+    )
+    assert texto == (
+        "Base Matte. Categoría: Base. Marca: Salome. Tipo de piel: grasa. "
+        "Ingredientes activos: niacinamida. Alta cobertura"
+    )
+
+
+def test_worker_indexa_pendientes_en_reposo(monkeypatch):
+    pendientes = [{
+        "id_producto": 7,
+        "nombre": "Base Matte",
+        "descripcion": "Alta cobertura",
+        "categoria": "Base",
+        "marca": "Salome",
+        "tipo_piel": None,
+        "ingredientes_activos": None,
+    }]
+    llamadas = []
+
+    async def traer_falso(limite):
+        llamadas.append(("traer", limite))
+        return pendientes
+
+    async def embed_falso(texto):
+        llamadas.append(("embed", texto))
+        return [0.0] * get_settings().embedding_dim
+
+    async def guardar_falso(id_producto, vector):
+        llamadas.append(("guardar", id_producto))
+
+    monkeypatch.setattr(main.seed, "client", object())  # simula key de OpenRouter
+    monkeypatch.setattr(main.db, "traer_pendientes", traer_falso)
+    monkeypatch.setattr(main.seed, "embed", embed_falso)
+    monkeypatch.setattr(main.db, "guardar_embedding", guardar_falso)
+
+    # En reposo: la última actividad quedó muy atrás.
+    main._ultima_actividad = time.monotonic() - 10_000
+    asyncio.run(main._pasada_worker())
+
+    assert ("traer", get_settings().worker_lote) in llamadas
+    assert llamadas[1][0] == "embed" and "Base Matte" in llamadas[1][1]
+    assert llamadas[2] == ("guardar", 7)
+
+
+def test_worker_espera_si_hubo_actividad_reciente(monkeypatch):
+    async def traer_falso(limite):
+        return [{
+            "id_producto": 7,
+            "nombre": "X",
+            "descripcion": None,
+            "categoria": None,
+            "marca": None,
+            "tipo_piel": None,
+            "ingredientes_activos": None,
+        }]
+
+    async def embed_falso(texto):
+        raise AssertionError("El worker no debe indexar con actividad reciente")
+
+    monkeypatch.setattr(main.seed, "client", object())
+    monkeypatch.setattr(main.db, "traer_pendientes", traer_falso)
+    monkeypatch.setattr(main.seed, "embed", embed_falso)
+
+    main._ultima_actividad = time.monotonic()  # actividad hace un instante
+    asyncio.run(main._pasada_worker())  # no debe indexar ni lanzar excepción
