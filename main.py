@@ -63,6 +63,15 @@ def _seleccionar_historial(
 def _mensaje_con_contexto(mensaje: str, historial: list[MensajeHistorial]) -> str:
     if len(mensaje.split()) > 6:
         return mensaje
+    perfil_actual = extraer_perfil(mensaje)
+    if (
+        perfil_actual.tipo_piel
+        or perfil_actual.necesidades
+        or perfil_actual.precio_max is not None
+        or perfil_actual.categoria
+        or perfil_actual.marca
+    ):
+        return mensaje
     mensajes_anteriores = [
         turno.contenido for turno in historial if turno.rol == "usuario"
     ][-2:]

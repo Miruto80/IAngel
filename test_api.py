@@ -353,6 +353,9 @@ def test_mensaje_corto_usa_los_dos_ultimos_mensajes_del_usuario():
         "Busco un labial Para ella ¿Y para ella?"
     )
     assert main._mensaje_con_contexto(
+        "Quiero un labial para piel normal", historial
+    ) == "Quiero un labial para piel normal"
+    assert main._mensaje_con_contexto(
         "Recomiéndame una base líquida para piel muy grasa", historial
     ) == "Recomiéndame una base líquida para piel muy grasa"
 
