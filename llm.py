@@ -61,7 +61,7 @@ async def generar_embedding(texto: str) -> list[float]:
 
 PROMPT_VISION = """Mira la imagen que envió el cliente de la tienda de cosméticos LoveMakeup.
 - Si es un producto de belleza: describe en máximo 60 palabras el tipo, el color o acabado y a qué tipo de piel le conviene.
-- Si es un rostro: describe solo rasgos visibles de la piel (brillo, acné, rojeces, textura, zonas afectadas) y el tipo de piel aparente. No identifiques a la persona ni des diagnósticos clínicos.
+- Si es un rostro: describe solo rasgos visibles de la piel (brillo, resequedad o descamación visible, acné, rojeces, textura, zonas afectadas) y el tipo de piel aparente solo si hay señales claras. No identifiques a la persona ni des diagnósticos clínicos.
 - Si es otra cosa: describe brevemente lo que ayude a recomendar productos de belleza.
 Responde solo con la descripción, en español, sin Markdown ni listas."""
 
@@ -163,12 +163,20 @@ def _mensajes_chat(
     contenido: str,
     historial: list | None,
     historial_visita_anterior: bool,
+    consulta_sobre_persona_en_foto: bool = False,
     instruccion_sistema: str = SYSTEM_PROMPT,
 ) -> list[dict[str, str]]:
     if historial_visita_anterior:
         instruccion_sistema += (
             "\nEl historial que sigue corresponde a una visita anterior. "
             "Úsalo como contexto, pero no asumas que el cliente continúa ese tema."
+        )
+    if consulta_sobre_persona_en_foto:
+        instruccion_sistema += (
+            "\nLa consulta pide una recomendación para la persona de la foto. "
+            "No atribuyas a esa persona el tipo de piel ni las necesidades de mensajes "
+            "anteriores del usuario; usa para ella solo los rasgos descritos en la foto. "
+            "Conserva únicamente la categoría de producto indicada en el perfil."
         )
     mensajes = [{"role": "system", "content": instruccion_sistema}]
 
@@ -178,7 +186,8 @@ def _mensajes_chat(
         else:
             mensajes.append({"role": rol, "content": texto})
 
-    for turno in historial or []:
+    turnos_contexto = [] if consulta_sobre_persona_en_foto else historial or []
+    for turno in turnos_contexto:
         rol = "assistant" if turno.rol == "asistente" else "user"
         agregar_mensaje(rol, turno.contenido)
     agregar_mensaje("user", contenido)
@@ -193,6 +202,7 @@ async def redactar_respuesta(
     historial: list | None = None,
     fichas: list[tuple[str, str, str]] | None = None,
     historial_visita_anterior: bool = False,
+    consulta_sobre_persona_en_foto: bool = False,
 ) -> ResultadoRedaccion:
     if _client is None:
         texto = _finalizar_respuesta(_respuesta_plantilla(productos), historial)
@@ -216,7 +226,12 @@ async def redactar_respuesta(
     secciones.append(f"Productos disponibles:\n{catalogo}")
     contenido = "\n".join(secciones)
     try:
-        mensajes = _mensajes_chat(contenido, historial, historial_visita_anterior)
+        mensajes = _mensajes_chat(
+            contenido,
+            historial,
+            historial_visita_anterior,
+            consulta_sobre_persona_en_foto,
+        )
         parametros = {
             "model": _s.llm_model,
             "temperature": 0.65,
@@ -243,6 +258,7 @@ async def redactar_respuesta(
                     contenido,
                     historial,
                     historial_visita_anterior,
+                    consulta_sobre_persona_en_foto,
                     instruccion_reintento,
                 )
             ]

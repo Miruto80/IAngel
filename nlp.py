@@ -9,7 +9,15 @@ import unicodedata
 from schemas import PerfilDetectado
 
 TIPOS_PIEL = {
-    "grasa": ["grasa", "grasosa", "oleosa", "brillo", "brilla"],
+    "grasa": [
+        "grasa",
+        "grasosa",
+        "oleosa",
+        "me brilla la cara",
+        "me brilla el rostro",
+        "la cara me brilla",
+        "el rostro me brilla",
+    ],
     "seca": ["seca", "resequedad", "reseca", "resecas", "tirante", "deshidratada"],
     "mixta": ["mixta", "zona t"],
     "sensible": ["sensible", "irritada", "irritacion", "rojeces", "alergia", "rosacea"],
@@ -70,6 +78,35 @@ def es_saludo(mensaje: str) -> bool:
 
 def _contiene(texto: str, palabra: str) -> bool:
     return re.search(rf"\b{re.escape(palabra)}\b", texto) is not None
+
+
+def se_refiere_a_tercera_persona(mensaje: str) -> bool:
+    texto = _normalizar(mensaje)
+    original = unicodedata.normalize("NFC", mensaje.casefold())
+    if re.search(r"\bél\b", original) or re.search(
+        r"\b(?:para|a)\s+el\s*[?.!,]*$", texto
+    ):
+        return True
+    return any(
+        _contiene(texto, termino)
+        for termino in (
+            "ella",
+            "la chica",
+            "esta chica",
+            "esa chica",
+            "la modelo",
+            "el chico",
+            "este chico",
+            "ese chico",
+            "chico de la foto",
+            "el hombre",
+            "este hombre",
+            "ese hombre",
+            "hombre de la foto",
+            "el modelo",
+            "la persona de la foto",
+        )
+    )
 
 
 def extraer_perfil(mensaje: str) -> PerfilDetectado:

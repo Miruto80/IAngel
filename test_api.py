@@ -44,7 +44,7 @@ from llm import (  # noqa: E402
     _quitar_saludo_repetido,
     _respuesta_repetida,
 )
-from nlp import es_saludo, extraer_perfil  # noqa: E402
+from nlp import es_saludo, extraer_perfil, se_refiere_a_tercera_persona  # noqa: E402
 from schemas import ConsultaChat, MensajeHistorial, PerfilDetectado, SolicitudReindexacion
 
 
@@ -64,6 +64,12 @@ def test_detecta_piel_seca():
     p = extraer_perfil("mi piel está muy reseca, qué crema me recomiendas")
     assert p.tipo_piel == "seca"
     assert p.categoria == "skincare"
+
+
+def test_brillo_en_zona_t_no_se_confunde_con_piel_grasa():
+    assert extraer_perfil("ligero brillo en zona T").tipo_piel == "mixta"
+    assert extraer_perfil("me brilla la cara").tipo_piel == "grasa"
+    assert extraer_perfil("quiero un labial con brillo").tipo_piel is None
 
 
 def test_jwt_valido():
@@ -302,6 +308,16 @@ def test_saludo_aislado_se_reconoce_sin_clasificar_preguntas():
     assert not es_saludo("Hola, ¿qué base me recomiendas?")
 
 
+def test_detecta_referencia_a_tercera_persona():
+    assert se_refiere_a_tercera_persona("¿Y para ella?")
+    assert se_refiere_a_tercera_persona("¿Qué base para esta chica?")
+    assert se_refiere_a_tercera_persona("¿Y para él?")
+    assert se_refiere_a_tercera_persona("¿Y para el?")
+    assert se_refiere_a_tercera_persona("¿Qué base para el chico?")
+    assert not se_refiere_a_tercera_persona("¿Qué labial me recomiendas?")
+    assert not se_refiere_a_tercera_persona("¿Qué labial con brillo para el rostro?")
+
+
 def test_widget_tiene_prioridad_salvo_si_solo_trae_un_saludo():
     widget = [
         MensajeHistorial(rol="usuario", contenido="¿Qué labial me recomiendas?"),
@@ -356,6 +372,53 @@ def test_saludo_no_consulta_embedding_ni_catalogo(monkeypatch):
     assert resultado.respuesta == "¡Hola! ¿En qué te puedo ayudar hoy? 😊"
     assert resultado.productos == []
     assert resultado.perfil.tipo_piel is None
+
+
+def test_foto_de_tercera_persona_no_hereda_piel_del_historial(monkeypatch):
+    historial = [
+        MensajeHistorial(rol="usuario", contenido="Busco un labial para piel grasa"),
+        MensajeHistorial(rol="asistente", contenido="Te recomiendo un labial ligero."),
+    ]
+    captura = {}
+
+    async def describir(*args, **kwargs):
+        return "La piel de la foto se ve seca y con descamación visible."
+
+    async def generar(texto):
+        captura["embedding"] = texto
+        return [0.0]
+
+    async def buscar_productos(vec, perfil, limite):
+        captura["perfil"] = perfil
+        return []
+
+    async def sin_fichas(*args, **kwargs):
+        return []
+
+    async def redactar(*args, **kwargs):
+        captura["perfil_redaccion"] = args[1]
+        captura["sobre_persona_foto"] = kwargs["consulta_sobre_persona_en_foto"]
+        return ResultadoRedaccion("Respuesta de prueba")
+
+    monkeypatch.setattr(main, "describir_imagen", describir)
+    monkeypatch.setattr(main, "generar_embedding", generar)
+    monkeypatch.setattr(main.db, "buscar_productos", buscar_productos)
+    monkeypatch.setattr(main.db, "buscar_conocimiento", sin_fichas)
+    monkeypatch.setattr(main, "redactar_respuesta", redactar)
+
+    consulta = ConsultaChat(
+        mensaje="Y para ella?",
+        historial=[{"role": h.rol, "content": h.contenido} for h in historial],
+        imagenes=["data:image/jpeg;base64,abc"],
+    )
+    asyncio.run(main.chat(consulta, {"sub": "anon_prueba"}))
+
+    assert captura["perfil"].categoria == "labial"
+    assert captura["perfil"].tipo_piel == "seca"
+    assert captura["perfil_redaccion"].tipo_piel == "seca"
+    assert "piel grasa" not in captura["embedding"].casefold()
+    assert "categoría labial" in captura["embedding"].casefold()
+    assert captura["sobre_persona_foto"]
 
 
 def test_respuesta_de_respaldo_no_se_guarda_en_historial(monkeypatch):
@@ -515,6 +578,18 @@ def test_historial_de_visita_anterior_se_etiqueta_en_sistema():
     assert [mensaje["role"] for mensaje in mensajes] == ["system", "user"]
     assert "Busco una base" in mensajes[1]["content"]
     assert "Mensaje del cliente: labial" in mensajes[1]["content"]
+
+
+def test_historial_no_se_transfiere_a_tercera_persona_en_foto():
+    mensajes = llm._mensajes_chat(
+        "Mensaje del cliente: ¿y para ella?",
+        [MensajeHistorial(rol="usuario", contenido="Tengo piel grasa")],
+        historial_visita_anterior=False,
+        consulta_sobre_persona_en_foto=True,
+    )
+    assert "no atribuyas a esa persona" in mensajes[0]["content"].casefold()
+    assert [mensaje["role"] for mensaje in mensajes] == ["system", "user"]
+    assert all("Tengo piel grasa" not in mensaje["content"] for mensaje in mensajes)
 
 
 def test_respuesta_de_plantilla_no_es_persistible(monkeypatch):

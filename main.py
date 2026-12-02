@@ -16,7 +16,12 @@ import seed
 from auth import verificar_token
 from config import get_settings
 from llm import describir_imagen, generar_embedding, redactar_respuesta
-from nlp import es_saludo, extraer_perfil, texto_para_embedding
+from nlp import (
+    es_saludo,
+    extraer_perfil,
+    se_refiere_a_tercera_persona,
+    texto_para_embedding,
+)
 from schemas import (
     ConsultaChat,
     MensajeHistorial,
@@ -62,6 +67,15 @@ def _mensaje_con_contexto(mensaje: str, historial: list[MensajeHistorial]) -> st
         turno.contenido for turno in historial if turno.rol == "usuario"
     ][-2:]
     return " ".join([*mensajes_anteriores, mensaje])
+
+
+def _categoria_en_historial(historial: list[MensajeHistorial]) -> str | None:
+    for turno in reversed(historial):
+        if turno.rol == "usuario":
+            categoria = extraer_perfil(turno.contenido).categoria
+            if categoria:
+                return categoria
+    return None
 
 
 # --- Worker de indexado automático -------------------------------------------
@@ -289,14 +303,35 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
         except Exception:
             log.exception("Fase de visión falló; continúa solo con texto")
 
-    saludo_aislado = es_saludo(mensaje) and not consulta.imagenes
-    texto_perfil = (
-        mensaje
-        if saludo_aislado
-        else mensaje_contextualizado
-        + (" " + descripcion_foto if descripcion_foto else "")
+    consulta_sobre_persona_en_foto = bool(consulta.imagenes) and (
+        se_refiere_a_tercera_persona(mensaje)
     )
+    categoria_contextual = (
+        _categoria_en_historial(historial) if consulta_sobre_persona_en_foto else None
+    )
+    if consulta_sobre_persona_en_foto:
+        mensaje_contextualizado = " ".join(
+            parte
+            for parte in (
+                f"Categoría {categoria_contextual}." if categoria_contextual else "",
+                mensaje,
+            )
+            if parte
+        )
+        texto_perfil = mensaje + (
+            " " + descripcion_foto if descripcion_foto else ""
+        )
+    else:
+        texto_perfil = mensaje_contextualizado + (
+            " " + descripcion_foto if descripcion_foto else ""
+        )
+
+    saludo_aislado = es_saludo(mensaje) and not consulta.imagenes
+    if saludo_aislado:
+        texto_perfil = mensaje
     perfil = extraer_perfil(texto_perfil)
+    if consulta_sobre_persona_en_foto and categoria_contextual and not perfil.categoria:
+        perfil.categoria = categoria_contextual
     productos: list[Producto] = []
     persistible = True
 
@@ -348,6 +383,7 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
             historial,
             fichas,
             historial_visita_anterior=fuente == "bd_visita_anterior",
+            consulta_sobre_persona_en_foto=consulta_sobre_persona_en_foto,
         )
         texto = resultado.texto
         persistible = resultado.persistible
