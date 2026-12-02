@@ -1,6 +1,7 @@
 .env
 .env.render
 .env.render.local
+render.env
 
 # Llaves privadas / certificados (nunca versionar)
 *.pem

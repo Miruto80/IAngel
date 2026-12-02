@@ -12,14 +12,15 @@ TIPOS_PIEL = {
     "grasa": ["grasa", "grasosa", "oleosa", "brillo", "brilla"],
     "seca": ["seca", "resequedad", "reseca", "resecas", "tirante", "deshidratada"],
     "mixta": ["mixta", "zona t"],
-    "sensible": ["sensible", "irritada", "irritacion", "rojeces", "alergia"],
+    "sensible": ["sensible", "irritada", "irritacion", "rojeces", "alergia", "rosacea"],
     "normal": ["normal"],
 }
 
 NECESIDADES = {
-    "acne": ["acne", "granos", "espinillas", "barros", "imperfecciones"],
-    "manchas": ["manchas", "hiperpigmentacion", "melasma"],
-    "arrugas": ["arrugas", "antiedad", "anti edad", "lineas de expresion"],
+    "acne": ["acne", "granos", "grano", "granitos", "granito", "espinillas", "espinilla", "barros", "barritos", "imperfecciones"],
+    "manchas": ["manchas", "mancha", "hiperpigmentacion", "melasma"],
+    "arrugas": ["arrugas", "arruguitas", "antiarrugas", "antiedad", "anti edad", "lineas de expresion", "lineas finas", "madura", "piel madura", "edad"],
+    "ojeras": ["ojeras", "bolsas de ojos"],
     "poros": ["poros", "puntos negros"],
     "cobertura_alta": ["mucha cobertura", "cobertura alta", "cobertura total"],
     "larga_duracion": ["larga duracion", "no se corra", "waterproof", "resistente al agua"],

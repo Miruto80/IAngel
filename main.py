@@ -3,6 +3,7 @@
 Ejecutar:  uvicorn main:app --reload --port 8000
 Docs automáticas (Swagger):  http://localhost:8000/docs
 """
+import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -27,12 +28,102 @@ log = logging.getLogger("angel")
 logging.basicConfig(level=logging.INFO)
 
 
+# --- Worker de indexado automático -------------------------------------------
+# Sustituye al reindexado externo: los productos activos sin embedding
+# (congelados) se indexan desde la MISMA pool de db.py, una llamada OpenRouter
+# por producto, y solo cuando la app lleva WORKER_INACTIVIDAD_SEGUNDOS sin
+# atender peticiones. Si vuelve el tráfico a mitad de pasada, se corta y el
+# resto espera al siguiente ciclo. La cola es implícita (embedding IS NULL):
+# sobrevive a reinicios sin tablas ni servicios extra.
+
+_ultima_actividad: float = time.monotonic()  # arranca "activo": gracia inicial
+
+
+def _marcar_actividad() -> None:
+    """Registra que la app está atendiendo una petición (reloj monotónico)."""
+    global _ultima_actividad
+    _ultima_actividad = time.monotonic()
+
+
+async def worker_cola() -> None:
+    """Tarea de fondo del lifespan: vigila la cola de congelados.
+
+    Nunca muere: cualquier error se loggea y se reintenta en el próximo
+    intervalo; los fallos del worker jamás afectan al chat.
+    """
+    s = get_settings()
+    log.info(
+        "Worker de indexado activo (cada %ds; reposo >%ds; lote %d)",
+        s.worker_intervalo_segundos,
+        s.worker_inactividad_segundos,
+        s.worker_lote,
+    )
+    while True:
+        await asyncio.sleep(s.worker_intervalo_segundos)
+        try:
+            await _pasada_worker()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Worker: ciclo falló; reintenta en el próximo intervalo")
+
+
+async def _pasada_worker() -> None:
+    """Una pasada: indexa hasta WORKER_LOTE congelados si la app está en reposo."""
+    if seed.client is None:  # sin OPENROUTER_API_KEY no hay embeddings posibles
+        return
+    s = get_settings()
+    pendientes = await db.traer_pendientes(s.worker_lote)
+    if not pendientes:
+        return
+    if time.monotonic() - _ultima_actividad < s.worker_inactividad_segundos:
+        log.info(
+            "Worker: %d producto(s) congelado(s), pero hubo actividad reciente; espera",
+            len(pendientes),
+        )
+        return
+    log.info("Worker: app en reposo; indexando %d producto(s) congelado(s)", len(pendientes))
+    for fila in pendientes:
+        # Re-chequeo por producto: si vuelve el tráfico, corta de inmediato.
+        if time.monotonic() - _ultima_actividad < s.worker_inactividad_segundos:
+            log.info("Worker: volvió el tráfico; el resto espera al próximo ciclo")
+            return
+        try:
+            texto = seed.texto_de_producto(
+                fila["nombre"], fila["descripcion"], fila["categoria"],
+                fila["marca"], fila["tipo_piel"], fila["ingredientes_activos"],
+            )
+            vector = await seed.embed(texto)
+            await db.guardar_embedding(fila["id_producto"], vector)
+        except Exception:
+            log.exception(
+                "Worker: falló el indexado del producto ID %s; corta la pasada "
+                "(se reintenta en el próximo ciclo)",
+                fila["id_producto"],
+            )
+            return  # backoff natural: sin martillear OpenRouter
+        log.info(
+            "Worker: producto ID %s ('%s') indexado",
+            fila["id_producto"],
+            fila["nombre"] or "sin nombre",
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.init_pool()
+    tarea_worker: asyncio.Task | None = None
+    if get_settings().worker_activo:
+        tarea_worker = asyncio.create_task(worker_cola())
     try:
         yield
     finally:
+        if tarea_worker is not None:
+            tarea_worker.cancel()
+            try:
+                await tarea_worker
+            except asyncio.CancelledError:
+                log.info("Worker de indexado detenido")
         await db.close_pool()
         await seed.cerrar_cliente()
 
@@ -54,7 +145,13 @@ async def health():
     except Exception as e:
         log.exception("Health check de base de datos falló")
         raise HTTPException(503, "Base de datos no disponible") from e
-    return {"status": "ok"}
+    respuesta: dict = {"status": "ok"}
+    try:
+        # Cola del worker: si crece y no baja, algo falló en la indexación.
+        respuesta["pendientes_indexar"] = await db.contar_pendientes()
+    except Exception:
+        log.exception("Health: no se pudo contar los pendientes de indexado")
+    return respuesta
 
 
 @app.post("/api/reindexar")
@@ -65,6 +162,7 @@ async def reindexar(
     if usuario_payload.get("scope") != "angel:reindex":
         raise HTTPException(403, "El token no tiene permiso para reindexar")
 
+    _marcar_actividad()  # una reindexación por API también es actividad
     try:
         procesados = await seed.ejecutar_reindexacion(
             solicitud.tipo,
@@ -116,6 +214,7 @@ async def reindexar(
 @app.post("/api/chat", response_model=RespuestaChat)
 async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar_token)):
     t0 = time.perf_counter()
+    _marcar_actividad()  # el worker no indexa mientras haya tráfico
 
     # Identidad real (memoria por usuario): sub del token. Invitados = anon_*
     usuario = (usuario_payload or {}).get("sub") or ""
