@@ -130,14 +130,23 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
 
     # 1a) Memoria: historial del usuario desde la BD; respaldo con el que
     #     mandó el widget si la memoria aún no existe.
-    historial: list[MensajeHistorial] = []
+    historial_bd: list[MensajeHistorial] = []
     if usuario and not es_anonimo:
         try:
-            historial = await db.leer_conversacion(usuario, get_settings().historial_prompt)
+            historial_bd = await db.leer_conversacion(
+                usuario, get_settings().historial_prompt
+            )
         except Exception:
             log.exception("No se pudo leer la memoria del usuario; sigue sin memoria")
-    if not historial and consulta.historial:
+    if historial_bd:
+        historial = historial_bd
+        fuente = "bd"
+    elif consulta.historial:
         historial = consulta.historial
+        fuente = "widget"
+    else:
+        historial = []
+        fuente = "ninguna"
 
     # 1b) Fase de visión: describir la(s) foto(s) si el cliente envió imágenes.
     #     La descripción es texto: entra al perfil, al embedding y al prompt.
@@ -173,6 +182,14 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
         fichas = []
 
     # 4) Redacción de la respuesta con datos reales
+    log.info(
+        "hist_widget=%d hist_bd=%d usando=%s emb=%r prods=%s",
+        len(consulta.historial or []),
+        len(historial_bd),
+        fuente,
+        texto_para_embedding(mensaje, perfil, descripcion_foto)[:80],
+        [p.id for p in productos],
+    )
     texto = await redactar_respuesta(
         mensaje, perfil, productos, descripcion_foto, historial, fichas
     )
