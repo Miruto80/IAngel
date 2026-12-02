@@ -583,6 +583,14 @@ def test_historial_de_visita_anterior_se_etiqueta_en_sistema():
     assert "Mensaje del cliente: labial" in mensajes[1]["content"]
 
 
+def test_identidad_de_angel_se_define_en_masculino():
+    mensajes = llm._mensajes_chat("¿Eres hombre o mujer?", [], False)
+
+    assert mensajes[0]["role"] == "system"
+    assert "Ángel es hombre" in mensajes[0]["content"]
+    assert 'Nunca digas que eres "asesora"' in mensajes[0]["content"]
+
+
 def test_historial_no_se_transfiere_a_tercera_persona_en_foto():
     mensajes = llm._mensajes_chat(
         "Mensaje del cliente: ¿y para ella?",
