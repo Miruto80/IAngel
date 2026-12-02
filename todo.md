@@ -9,6 +9,7 @@
 > **18-11 (PC)**: base de conocimiento experta de cosmetología — ver "Hecho hoy".
 > **19-11 (PC)**: reindexación automática/bajo demanda implementada en Ángel y conectada al CRUD PHP; pendiente validar en ejecución con la MariaDB/OpenRouter del entorno.
 > **26-11 (PC)**: worker de indexado automático en reposo — ver "Hecho hoy".
+> **02-12 (PC)**: saludo aislado sin búsqueda de productos; historial del widget prioritario (BD solo si el widget contiene el saludo inicial), contexto para seguimientos breves, mensajes LLM estructurados, temperatura 0.65, respuestas de respaldo excluidas de memoria, detección de repetición por similitud y límite de historial alineado a 4000 caracteres.
 
 ## Mapa rápido
 

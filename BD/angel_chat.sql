@@ -37,10 +37,14 @@ CREATE TABLE IF NOT EXISTS angel_chat_mensaje (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     usuario VARCHAR(30) NOT NULL,
     rol ENUM('usuario','asistente') NOT NULL,
-    contenido VARCHAR(1000) NOT NULL,
+    contenido VARCHAR(4000) NOT NULL,
     creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_usuario_recent (usuario, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Compatibilidad con instalaciones anteriores a mensajes de hasta 4000 caracteres.
+ALTER TABLE angel_chat_mensaje
+    MODIFY contenido VARCHAR(4000) NOT NULL;
 
 -- Grants del usuario 'angel' (comodínes de host según el entorno):
 -- GRANT SELECT, INSERT, UPDATE ON u417714339_Lovemakeupbd.angel_conocimiento TO 'angel'@'%';

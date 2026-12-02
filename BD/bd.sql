@@ -366,7 +366,7 @@ CREATE TABLE IF NOT EXISTS `angel_chat_mensaje` (
     `id` bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
     `usuario` varchar(30) NOT NULL,
     `rol` enum('usuario','asistente') NOT NULL,
-    `contenido` varchar(1000) NOT NULL,
+    `contenido` varchar(4000) NOT NULL,
     `creado_en` timestamp NOT NULL DEFAULT current_timestamp,
     KEY `idx_usuario_recent` (`usuario`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -6,6 +6,8 @@ Se usa la API compatible con OpenAI de OpenRouter (OPENROUTER_BASE_URL) con un
 - Redacción: un modelo de chat de Qwen (LLM_MODEL).
 """
 import asyncio
+from dataclasses import dataclass
+from difflib import SequenceMatcher
 import logging
 import re
 
@@ -22,6 +24,15 @@ _client = (
     if _s.openrouter_api_key
     else None
 )
+
+_RESPUESTA_REPETIDA = "Perdona, repetí una respuesta anterior. ¿Qué detalle quieres que revise?"
+
+
+@dataclass(frozen=True)
+class ResultadoRedaccion:
+    texto: str
+    persistible: bool = True
+
 
 SYSTEM_PROMPT = """Eres Ángel, asesor virtual de belleza de la tienda LoveMakeup (Barquisimeto, Venezuela).
 Reglas estrictas:
@@ -133,15 +144,45 @@ def _respuesta_repetida(respuesta: str, historial: list | None) -> bool:
         for turno in historial
         if getattr(turno, "rol", None) == "asistente"
     )
-    return any(actual == anterior for anterior in anteriores)
+    return any(
+        len(anterior) >= 40
+        and SequenceMatcher(None, actual, anterior, autojunk=False).ratio() >= 0.9
+        for anterior in anteriores
+    )
 
 
 def _finalizar_respuesta(respuesta: str, historial: list | None) -> str:
     respuesta = _quitar_saludo_repetido(_quitar_asteriscos_markdown(respuesta), historial)
     if _respuesta_repetida(respuesta, historial):
         log.warning("La respuesta generada coincidió con una respuesta anterior")
-        return "Perdona, repetí una respuesta anterior. ¿Qué detalle quieres que revise?"
+        return _RESPUESTA_REPETIDA
     return respuesta
+
+
+def _mensajes_chat(
+    contenido: str,
+    historial: list | None,
+    historial_visita_anterior: bool,
+    instruccion_sistema: str = SYSTEM_PROMPT,
+) -> list[dict[str, str]]:
+    if historial_visita_anterior:
+        instruccion_sistema += (
+            "\nEl historial que sigue corresponde a una visita anterior. "
+            "Úsalo como contexto, pero no asumas que el cliente continúa ese tema."
+        )
+    mensajes = [{"role": "system", "content": instruccion_sistema}]
+
+    def agregar_mensaje(rol: str, texto: str) -> None:
+        if mensajes[-1]["role"] == rol:
+            mensajes[-1]["content"] += "\n" + texto
+        else:
+            mensajes.append({"role": rol, "content": texto})
+
+    for turno in historial or []:
+        rol = "assistant" if turno.rol == "asistente" else "user"
+        agregar_mensaje(rol, turno.contenido)
+    agregar_mensaje("user", contenido)
+    return mensajes
 
 
 async def redactar_respuesta(
@@ -151,9 +192,11 @@ async def redactar_respuesta(
     descripcion_foto: str = "",
     historial: list | None = None,
     fichas: list[tuple[str, str, str]] | None = None,
-) -> str:
+    historial_visita_anterior: bool = False,
+) -> ResultadoRedaccion:
     if _client is None:
-        return _finalizar_respuesta(_respuesta_plantilla(productos), historial)
+        texto = _finalizar_respuesta(_respuesta_plantilla(productos), historial)
+        return ResultadoRedaccion(texto, persistible=False)
 
     catalogo = "\n".join(
         f"- id={p.id} | {p.nombre} | {p.categoria} | {p.marca} | ${p.precio:.2f} | "
@@ -167,21 +210,16 @@ async def redactar_respuesta(
     ]
     if descripcion_foto:
         secciones.append(f"Descripción de la foto enviada por el cliente: {descripcion_foto}")
-    if historial:
-        hilos = "\n".join(f"- {h.rol}: {h.contenido}" for h in historial)
-        secciones.append(f"Conversación reciente con el cliente:\n{hilos}")
     if fichas:
         datos = "\n".join(f"- {tema} ({tipo}): {contenido}" for tema, tipo, contenido in fichas)
         secciones.append(f"Fichas internas de la tienda:\n{datos}")
     secciones.append(f"Productos disponibles:\n{catalogo}")
     contenido = "\n".join(secciones)
     try:
-        mensajes = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": contenido},
-        ]
+        mensajes = _mensajes_chat(contenido, historial, historial_visita_anterior)
         parametros = {
             "model": _s.llm_model,
+            "temperature": 0.65,
             # 450 tokens: con 300 Qwen quedaba cortado a media frase en
             # respuestas de 3+ oraciones (diagnóstico del 22-10).
             "max_tokens": 450,
@@ -193,18 +231,20 @@ async def redactar_respuesta(
         respuesta = r.choices[0].message.content.strip()
         if _respuesta_repetida(respuesta, historial):
             log.warning("El LLM repitió una respuesta previa; se solicita una continuación")
+            instruccion_reintento = (
+                SYSTEM_PROMPT
+                + "\nLa respuesta anterior repitió una contestación del historial. "
+                "No vuelvas a recomendar los mismos productos ni reinicies la conversación. "
+                "Interpreta el mensaje actual como respuesta a la pregunta más reciente "
+                "del asistente; si falta información, haz una pregunta breve."
+            )
             mensajes = [
-                {
-                    "role": "system",
-                    "content": (
-                        SYSTEM_PROMPT
-                        + "\nLa respuesta anterior repitió una contestación del historial. "
-                        "No vuelvas a recomendar los mismos productos ni reinicies la conversación. "
-                        "Interpreta el mensaje actual como respuesta a la pregunta más reciente "
-                        "del asistente; si falta información, haz una pregunta breve."
-                    ),
-                },
-                {"role": "user", "content": contenido},
+                *_mensajes_chat(
+                    contenido,
+                    historial,
+                    historial_visita_anterior,
+                    instruccion_reintento,
+                )
             ]
             try:
                 r = await asyncio.wait_for(
@@ -213,11 +253,20 @@ async def redactar_respuesta(
                 )
             except Exception:
                 log.exception("El reintento tras una respuesta repetida falló")
-                return "Perdona, no pude responder a esa continuación. ¿Qué detalle quieres que revise?"
+                return ResultadoRedaccion(
+                    "Perdona, no pude responder a esa continuación. "
+                    "¿Qué detalle quieres que revise?",
+                    persistible=False,
+                )
             respuesta = r.choices[0].message.content.strip()
-        return _finalizar_respuesta(respuesta, historial)
+        respuesta = _finalizar_respuesta(respuesta, historial)
+        return ResultadoRedaccion(
+            respuesta,
+            persistible=respuesta != _RESPUESTA_REPETIDA,
+        )
     except Exception:
         # Fallback silencioso en la respuesta, pero visible en el log: si no
         # se registra, nunca se sabrá por qué Ángel contestó con plantilla.
         log.exception("Redacción con LLM falló; cae a la plantilla de respaldo")
-        return _finalizar_respuesta(_respuesta_plantilla(productos), historial)
+        texto = _finalizar_respuesta(_respuesta_plantilla(productos), historial)
+        return ResultadoRedaccion(texto, persistible=False)

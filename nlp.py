@@ -50,6 +50,24 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def es_saludo(mensaje: str) -> bool:
+    """Identifica saludos aislados para no convertirlos en búsquedas de productos."""
+    texto = re.sub(r"[^\w\s]", "", _normalizar(mensaje)).strip()
+    return texto in {
+        "hola",
+        "hola angel",
+        "holi",
+        "hey",
+        "buenas",
+        "buenos dias",
+        "buenas tardes",
+        "buenas noches",
+        "saludos",
+        "que tal",
+        "como estas",
+    }
+
+
 def _contiene(texto: str, palabra: str) -> bool:
     return re.search(rf"\b{re.escape(palabra)}\b", texto) is not None
 

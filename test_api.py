@@ -38,13 +38,14 @@ import main  # noqa: E402
 import seed  # noqa: E402
 from db import embedding_a_texto  # noqa: E402
 from llm import (  # noqa: E402
+    ResultadoRedaccion,
     _finalizar_respuesta,
     _quitar_asteriscos_markdown,
     _quitar_saludo_repetido,
     _respuesta_repetida,
 )
-from nlp import extraer_perfil  # noqa: E402
-from schemas import ConsultaChat, PerfilDetectado, SolicitudReindexacion
+from nlp import es_saludo, extraer_perfil  # noqa: E402
+from schemas import ConsultaChat, MensajeHistorial, PerfilDetectado, SolicitudReindexacion
 
 
 def _cred(token: str):
@@ -280,10 +281,114 @@ def test_historial_acepta_formato_del_widget():
     assert c.historial[1].rol == "asistente"
 
 
+def test_historial_acepta_respuestas_de_hasta_4000_caracteres():
+    contenido = "x" * 4000
+    c = ConsultaChat(
+        mensaje="¿Qué me recomiendas?",
+        historial=[{"role": "assistant", "content": contenido}],
+    )
+    assert len(c.historial[0].contenido) == 4000
+
+
 def test_historial_rechaza_demasiados_turnos():
     muchos = [{"role": "user", "content": f"m{i}"} for i in range(20)]
     with pytest.raises(ValidationError):
         ConsultaChat(mensaje="buenas", historial=muchos)
+
+
+def test_saludo_aislado_se_reconoce_sin_clasificar_preguntas():
+    assert es_saludo("¡Hola!")
+    assert es_saludo("¿Cómo estás?")
+    assert not es_saludo("Hola, ¿qué base me recomiendas?")
+
+
+def test_widget_tiene_prioridad_salvo_si_solo_trae_un_saludo():
+    widget = [
+        MensajeHistorial(rol="usuario", contenido="¿Qué labial me recomiendas?"),
+        MensajeHistorial(rol="asistente", contenido="Te recomiendo un labial."),
+    ]
+    base = [MensajeHistorial(rol="usuario", contenido="Busco una base.")]
+    assert main._seleccionar_historial(widget, base) == (widget, "widget")
+
+    saludo = [MensajeHistorial(rol="usuario", contenido="hola")]
+    assert main._seleccionar_historial(saludo, base) == (base, "bd_visita_anterior")
+    saludo_inicial = [
+        MensajeHistorial(
+            rol="asistente",
+            contenido="¡Hola! Soy Angel, Asesor de Belleza. ¿En qué puedo ayudarte hoy?",
+        )
+    ]
+    assert main._seleccionar_historial(saludo_inicial, base) == (
+        base,
+        "bd_visita_anterior",
+    )
+    assert main._seleccionar_historial(None, base) == ([], "ninguna")
+
+
+def test_mensaje_corto_usa_los_dos_ultimos_mensajes_del_usuario():
+    historial = [
+        MensajeHistorial(rol="usuario", contenido="hola"),
+        MensajeHistorial(rol="asistente", contenido="¿En qué te ayudo?"),
+        MensajeHistorial(rol="usuario", contenido="Busco un labial"),
+        MensajeHistorial(rol="asistente", contenido="¿Qué acabado prefieres?"),
+        MensajeHistorial(rol="usuario", contenido="Para ella"),
+    ]
+    assert main._mensaje_con_contexto("¿Y para ella?", historial) == (
+        "Busco un labial Para ella ¿Y para ella?"
+    )
+    assert main._mensaje_con_contexto(
+        "Recomiéndame una base líquida para piel muy grasa", historial
+    ) == "Recomiéndame una base líquida para piel muy grasa"
+
+
+def test_saludo_no_consulta_embedding_ni_catalogo(monkeypatch):
+    async def no_debe_llamarse(*args, **kwargs):
+        pytest.fail("Un saludo aislado no debe iniciar una búsqueda")
+
+    monkeypatch.setattr(main, "generar_embedding", no_debe_llamarse)
+    monkeypatch.setattr(main.db, "buscar_productos", no_debe_llamarse)
+    monkeypatch.setattr(main.db, "buscar_conocimiento", no_debe_llamarse)
+
+    resultado = asyncio.run(
+        main.chat(ConsultaChat(mensaje="¡Hola!"), {"sub": "anon_prueba"})
+    )
+
+    assert resultado.respuesta == "¡Hola! ¿En qué te puedo ayudar hoy? 😊"
+    assert resultado.productos == []
+    assert resultado.perfil.tipo_piel is None
+
+
+def test_respuesta_de_respaldo_no_se_guarda_en_historial(monkeypatch):
+    async def sin_historial(*args, **kwargs):
+        return []
+
+    async def embedding_falso(*args, **kwargs):
+        return [0.0]
+
+    async def sin_productos(*args, **kwargs):
+        return []
+
+    async def respuesta_de_respaldo(*args, **kwargs):
+        return ResultadoRedaccion("Respuesta temporal de respaldo", persistible=False)
+
+    guardados = []
+
+    async def guardar(*args, **kwargs):
+        guardados.append((args, kwargs))
+
+    monkeypatch.setattr(main.db, "leer_conversacion", sin_historial)
+    monkeypatch.setattr(main, "generar_embedding", embedding_falso)
+    monkeypatch.setattr(main.db, "buscar_productos", sin_productos)
+    monkeypatch.setattr(main.db, "buscar_conocimiento", sin_productos)
+    monkeypatch.setattr(main, "redactar_respuesta", respuesta_de_respaldo)
+    monkeypatch.setattr(main.db, "guardar_conversacion", guardar)
+
+    resultado = asyncio.run(
+        main.chat(ConsultaChat(mensaje="Recomiéndame un labial"), {"sub": "123"})
+    )
+
+    assert resultado.respuesta == "Respuesta temporal de respaldo"
+    assert guardados == []
 
 
 def test_quita_saludo_si_ya_hubo_respuesta_del_asistente():
@@ -364,9 +469,61 @@ def test_reintenta_si_el_modelo_repite_una_respuesta_antigua(monkeypatch):
         llm.redactar_respuesta("Siii", PerfilDetectado(), [], historial=historial)
     )
 
-    assert resultado == "Para sugerirte un tono, ¿prefiere nude, rosado o rojo?"
+    assert resultado.texto == "Para sugerirte un tono, ¿prefiere nude, rosado o rojo?"
+    assert resultado.persistible
     assert len(respuestas.llamadas) == 2
     assert "Interpreta el mensaje actual" in respuestas.llamadas[1]["messages"][0]["content"]
+    assert [m["role"] for m in respuestas.llamadas[0]["messages"]] == [
+        "system",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert [m["role"] for m in respuestas.llamadas[1]["messages"]] == [
+        "system",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert respuestas.llamadas[0]["temperature"] == 0.65
+
+
+def test_respuesta_similar_a_una_anterior_se_detecta():
+    anterior = (
+        "Te recomiendo el Lipgloss Dije Tacón de Ushas por su acabado hidratante. "
+        "¿Te gustaría que te recomiende un tono en específico?"
+    )
+    respuesta = anterior.replace("acabado hidratante", "acabado muy hidratante")
+    historial = ConsultaChat(
+        mensaje="hola",
+        historial=[{"role": "assistant", "content": anterior}],
+    ).historial
+
+    assert _respuesta_repetida(respuesta, historial)
+    assert "repetí una respuesta anterior" in _finalizar_respuesta(respuesta, historial)
+
+
+def test_historial_de_visita_anterior_se_etiqueta_en_sistema():
+    mensajes = llm._mensajes_chat(
+        "Mensaje del cliente: labial",
+        [MensajeHistorial(rol="usuario", contenido="Busco una base")],
+        historial_visita_anterior=True,
+    )
+    assert "visita anterior" in mensajes[0]["content"]
+    assert [mensaje["role"] for mensaje in mensajes] == ["system", "user"]
+    assert "Busco una base" in mensajes[1]["content"]
+    assert "Mensaje del cliente: labial" in mensajes[1]["content"]
+
+
+def test_respuesta_de_plantilla_no_es_persistible(monkeypatch):
+    monkeypatch.setattr(llm, "_client", None)
+    resultado = asyncio.run(
+        llm.redactar_respuesta("¿Qué me recomiendas?", PerfilDetectado(), [])
+    )
+    assert isinstance(resultado, ResultadoRedaccion)
+    assert not resultado.persistible
 
 
 def test_quita_asteriscos_de_negritas_markdown():

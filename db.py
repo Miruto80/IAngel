@@ -268,7 +268,7 @@ async def guardar_conversacion(usuario: str, turnos: list[tuple[str, str]]) -> N
             for rol, contenido in turnos:
                 await cur.execute(
                     "INSERT INTO angel_chat_mensaje (usuario, rol, contenido) VALUES (%s, %s, %s)",
-                    (usuario, rol, contenido[:1000]),
+                    (usuario, rol, contenido[:4000]),
                 )
             await cur.execute(
                 """DELETE m FROM angel_chat_mensaje m

@@ -7,7 +7,7 @@ MAX_IMAGENES = 3
 IMAGEN_MAX_CARACTERES = 4_000_000  # ~3 MB por imagen en base64
 
 MAX_HISTORIAL_TURNOS = 16  # 8 ida y vuelta; demás lo recorta el widget
-MENSAJE_HISTORIAL_MAX = 1000
+MENSAJE_HISTORIAL_MAX = 4000
 
 _ROLES = {"user": "usuario", "assistant": "asistente",
           "usuario": "usuario", "asistente": "asistente"}

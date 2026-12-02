@@ -16,16 +16,52 @@ import seed
 from auth import verificar_token
 from config import get_settings
 from llm import describir_imagen, generar_embedding, redactar_respuesta
-from nlp import extraer_perfil, texto_para_embedding
+from nlp import es_saludo, extraer_perfil, texto_para_embedding
 from schemas import (
     ConsultaChat,
     MensajeHistorial,
+    Producto,
     RespuestaChat,
     SolicitudReindexacion,
 )
 
 log = logging.getLogger("angel")
 logging.basicConfig(level=logging.INFO)
+
+
+def _widget_solo_saludo(historial: list[MensajeHistorial]) -> bool:
+    mensajes_usuario = [h for h in historial if h.rol == "usuario"]
+    if len(historial) > 2:
+        return False
+    if len(mensajes_usuario) == 1:
+        return es_saludo(mensajes_usuario[0].contenido)
+    if len(historial) == 1 and historial[0].rol == "asistente":
+        contenido = historial[0].contenido.casefold().replace("¡", "").replace("!", "")
+        contenido = " ".join(contenido.split())
+        return contenido.startswith("hola soy angel") and "ayud" in contenido
+    return False
+
+
+def _seleccionar_historial(
+    historial_widget: list[MensajeHistorial] | None,
+    historial_bd: list[MensajeHistorial],
+) -> tuple[list[MensajeHistorial], str]:
+    if historial_widget and not _widget_solo_saludo(historial_widget):
+        return historial_widget, "widget"
+    if historial_widget and _widget_solo_saludo(historial_widget) and historial_bd:
+        return historial_bd, "bd_visita_anterior"
+    if historial_widget:
+        return historial_widget, "widget"
+    return [], "ninguna"
+
+
+def _mensaje_con_contexto(mensaje: str, historial: list[MensajeHistorial]) -> str:
+    if len(mensaje.split()) > 6:
+        return mensaje
+    mensajes_anteriores = [
+        turno.contenido for turno in historial if turno.rol == "usuario"
+    ][-2:]
+    return " ".join([*mensajes_anteriores, mensaje])
 
 
 # --- Worker de indexado automático -------------------------------------------
@@ -224,28 +260,23 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
     if not mensaje:
         raise HTTPException(422, "El mensaje no puede estar vacío")
 
-    # 1) PLN: perfil del usuario (RF-01)
-    perfil = extraer_perfil(mensaje)
-
-    # 1a) Memoria: historial del usuario desde la BD; respaldo con el que
-    #     mandó el widget si la memoria aún no existe.
+    # 1) Memoria: el historial del widget representa la conversación activa.
+    # La BD solo aporta contexto anterior si el widget contiene únicamente un saludo.
     historial_bd: list[MensajeHistorial] = []
-    if usuario and not es_anonimo:
+    if (
+        usuario
+        and not es_anonimo
+        and consulta.historial
+        and _widget_solo_saludo(consulta.historial)
+    ):
         try:
             historial_bd = await db.leer_conversacion(
                 usuario, get_settings().historial_prompt
             )
         except Exception:
             log.exception("No se pudo leer la memoria del usuario; sigue sin memoria")
-    if historial_bd:
-        historial = historial_bd
-        fuente = "bd"
-    elif consulta.historial:
-        historial = consulta.historial
-        fuente = "widget"
-    else:
-        historial = []
-        fuente = "ninguna"
+    historial, fuente = _seleccionar_historial(consulta.historial, historial_bd)
+    mensaje_contextualizado = _mensaje_con_contexto(mensaje, historial)
 
     # 1b) Fase de visión: describir la(s) foto(s) si el cliente envió imágenes.
     #     La descripción es texto: entra al perfil, al embedding y al prompt.
@@ -254,51 +285,79 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
         try:
             descripcion_foto = await describir_imagen(consulta.imagenes, mensaje)
             if descripcion_foto:
-                perfil = extraer_perfil(mensaje + " " + descripcion_foto)
                 log.info("Visión: %s", descripcion_foto[:120])
         except Exception:
             log.exception("Fase de visión falló; continúa solo con texto")
 
-    # 2) Embedding de la consulta
-    try:
-        vec = await generar_embedding(texto_para_embedding(mensaje, perfil, descripcion_foto))
-    except Exception as e:
-        log.exception("Error generando embedding")
-        raise HTTPException(502, "Error en el servicio de IA") from e
-
-    # 3) Consulta híbrida SQL + vectores (RF-02, RF-03)
-    try:
-        productos = await db.buscar_productos(vec, perfil, limite=5)
-    except db.CatalogoSinIndexarError as e:
-        log.error("%s", e)
-        raise HTTPException(503, str(e)) from e
-
-    # 3b) Base de conocimiento: fichas internas afines a la consulta
-    try:
-        fichas = await db.buscar_conocimiento(vec)
-    except Exception:
-        log.exception("No se pudo buscar en la base de conocimiento")
-        fichas = []
-
-    # 4) Redacción de la respuesta con datos reales
-    log.info(
-        "hist_widget=%d hist_bd=%d usando=%s emb=%r prods=%s",
-        len(consulta.historial or []),
-        len(historial_bd),
-        fuente,
-        texto_para_embedding(mensaje, perfil, descripcion_foto)[:80],
-        [p.id for p in productos],
+    saludo_aislado = es_saludo(mensaje) and not consulta.imagenes
+    texto_perfil = (
+        mensaje
+        if saludo_aislado
+        else mensaje_contextualizado
+        + (" " + descripcion_foto if descripcion_foto else "")
     )
-    texto = await redactar_respuesta(
-        mensaje, perfil, productos, descripcion_foto, historial, fichas
-    )
+    perfil = extraer_perfil(texto_perfil)
+    productos: list[Producto] = []
+    persistible = True
+
+    if saludo_aislado:
+        texto = "¡Hola! ¿En qué te puedo ayudar hoy? 😊"
+        log.info(
+            "Chat de saludo: hist_widget=%d hist_bd=%d usando=%s",
+            len(consulta.historial or []),
+            len(historial_bd),
+            fuente,
+        )
+    else:
+        # Los mensajes cortos heredan dos mensajes previos del usuario para
+        # perfilar y buscar; el texto actual se conserva aparte para redactar.
+        texto_embedding = texto_para_embedding(
+            mensaje_contextualizado, perfil, descripcion_foto
+        )
+        try:
+            vec = await generar_embedding(texto_embedding)
+        except Exception as e:
+            log.exception("Error generando embedding")
+            raise HTTPException(502, "Error en el servicio de IA") from e
+
+        try:
+            productos = await db.buscar_productos(vec, perfil, limite=5)
+        except db.CatalogoSinIndexarError as e:
+            log.error("%s", e)
+            raise HTTPException(503, str(e)) from e
+
+        try:
+            fichas = await db.buscar_conocimiento(vec)
+        except Exception:
+            log.exception("No se pudo buscar en la base de conocimiento")
+            fichas = []
+
+        log.info(
+            "hist_widget=%d hist_bd=%d usando=%s emb=%r prods=%s",
+            len(consulta.historial or []),
+            len(historial_bd),
+            fuente,
+            texto_embedding[:80],
+            [p.id for p in productos],
+        )
+        resultado = await redactar_respuesta(
+            mensaje,
+            perfil,
+            productos,
+            descripcion_foto,
+            historial,
+            fichas,
+            historial_visita_anterior=fuente == "bd_visita_anterior",
+        )
+        texto = resultado.texto
+        persistible = resultado.persistible
 
     # 5) Memoria: guardar el intercambio (best-effort; solo usuarios reales)
-    if usuario and not es_anonimo:
+    if usuario and not es_anonimo and persistible:
         try:
             await db.guardar_conversacion(
                 usuario,
-                [("usuario", mensaje[:1000]), ("asistente", texto[:1000])],
+                [("usuario", mensaje[:4000]), ("asistente", texto[:4000])],
             )
         except Exception:
             log.exception("No se pudo guardar la conversación en memoria")
