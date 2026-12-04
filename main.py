@@ -5,8 +5,12 @@ Docs automáticas (Swagger):  http://localhost:8000/docs
 """
 import asyncio
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+import httpx
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,6 +36,105 @@ from schemas import (
 
 log = logging.getLogger("angel")
 logging.basicConfig(level=logging.INFO)
+
+_cache_dolar: dict | None = None
+_cache_dolar_desde: float = 0.0
+_lock_dolar = asyncio.Lock()
+
+
+def _requiere_conversion_dolar(mensaje: str) -> bool:
+    texto = mensaje.casefold()
+    return any(
+        clave in texto
+        for clave in (
+            "dólar", "dolar", "bolívar", "bolivar", "bolívares",
+            "bolivares", " bs", "bs.", "usd", "tasa",
+            "convertir", "conversión", "conversion", "equivale",
+        )
+    )
+
+
+def _buscar_monto_usd(mensaje: str) -> Decimal | None:
+    texto = mensaje.casefold().replace(",", ".")
+    montos = re.findall(r"(?:\$|usd)\s*([0-9]+(?:\.[0-9]+)?)", texto)
+    if not montos:
+        montos = re.findall(
+            r"([0-9]+(?:\.[0-9]+)?)[ ]*(?:d[oó]lares?|usd)",
+            texto,
+        )
+    if not montos:
+        return None
+    try:
+        return Decimal(montos[-1])
+    except InvalidOperation:
+        return None
+
+
+def _seleccionar_tasa_dolar(datos, fuente_preferida: str) -> dict:
+    if isinstance(datos, dict):
+        return datos
+    if not isinstance(datos, list):
+        raise ValueError("DolarAPI devolvió un formato inesperado")
+
+    preferida = fuente_preferida.casefold()
+    for registro in datos:
+        if isinstance(registro, dict):
+            nombre = str(registro.get("fuente") or registro.get("nombre") or "").casefold()
+            if nombre == preferida:
+                return registro
+    for registro in datos:
+        if isinstance(registro, dict):
+            nombre = str(registro.get("fuente") or registro.get("nombre") or "").casefold()
+            if nombre in {"oficial", "bcv"}:
+                return registro
+    if datos and isinstance(datos[0], dict):
+        return datos[0]
+    raise ValueError("DolarAPI no devolvió ninguna tasa")
+
+
+async def obtener_tasa_dolar() -> dict:
+    """Consulta DolarAPI con caché en memoria y falla sin afectar el chat."""
+    global _cache_dolar, _cache_dolar_desde
+
+    ajustes = get_settings()
+    ahora = time.monotonic()
+    if _cache_dolar is not None and ahora - _cache_dolar_desde < ajustes.dolar_api_cache_segundos:
+        return _cache_dolar
+
+    async with _lock_dolar:
+        ahora = time.monotonic()
+        if _cache_dolar is not None and ahora - _cache_dolar_desde < ajustes.dolar_api_cache_segundos:
+            return _cache_dolar
+
+        async with httpx.AsyncClient(timeout=ajustes.dolar_api_timeout_segundos) as cliente:
+            respuesta = await cliente.get(ajustes.dolar_api_url)
+            respuesta.raise_for_status()
+            datos = respuesta.json()
+
+        registro = _seleccionar_tasa_dolar(datos, ajustes.dolar_api_fuente)
+        valor = registro.get("promedio")
+        if valor is None:
+            valor = registro.get("venta")
+        if valor is None:
+            valor = registro.get("precio")
+        tasa = float(valor)
+        if tasa <= 0:
+            raise ValueError("DolarAPI devolvió una tasa no positiva")
+
+        _cache_dolar = {
+            "fuente": str(
+                registro.get("fuente")
+                or registro.get("nombre")
+                or ajustes.dolar_api_fuente
+            ),
+            "tasa_bs_por_usd": tasa,
+            "fecha_actualizacion": (
+                registro.get("fechaActualizacion")
+                or registro.get("fecha")
+            ),
+        }
+        _cache_dolar_desde = time.monotonic()
+        return _cache_dolar
 
 
 def _widget_solo_saludo(historial: list[MensajeHistorial]) -> bool:
@@ -213,6 +316,19 @@ async def health():
     return respuesta
 
 
+@app.get("/api/tasa")
+async def tasa_actual():
+    """Devuelve la tasa actual utilizada para conversiones USD a bolívares."""
+    try:
+        return await obtener_tasa_dolar()
+    except Exception as e:
+        log.exception("No se pudo consultar DolarAPI")
+        raise HTTPException(
+            502,
+            "No se pudo obtener la tasa de cambio desde DolarAPI",
+        ) from e
+
+
 @app.post("/api/reindexar")
 async def reindexar(
     solicitud: SolicitudReindexacion,
@@ -384,6 +500,24 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
             texto_embedding[:80],
             [p.id for p in productos],
         )
+        tasa_dolar = None
+        conversion_dolar = None
+        if _requiere_conversion_dolar(mensaje):
+            try:
+                tasa_dolar = await obtener_tasa_dolar()
+                monto_usd = _buscar_monto_usd(mensaje)
+                if monto_usd is not None:
+                    monto_bs = (
+                        monto_usd * Decimal(str(tasa_dolar["tasa_bs_por_usd"]))
+                    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    conversion_dolar = (
+                        f"USD {monto_usd:.2f} × "
+                        f"{tasa_dolar['tasa_bs_por_usd']:,.2f} Bs/USD = "
+                        f"Bs. {monto_bs:,.2f}"
+                    )
+            except Exception:
+                log.exception("No se pudo consultar DolarAPI; continúa sin conversión")
+
         resultado = await redactar_respuesta(
             mensaje,
             perfil,
@@ -393,6 +527,8 @@ async def chat(consulta: ConsultaChat, usuario_payload: dict = Depends(verificar
             fichas,
             historial_visita_anterior=fuente == "bd_visita_anterior",
             consulta_sobre_persona_en_foto=consulta_sobre_persona_en_foto,
+            tasa_dolar=tasa_dolar,
+            conversion_dolar=conversion_dolar,
         )
         texto = resultado.texto
         persistible = resultado.persistible

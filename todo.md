@@ -10,6 +10,7 @@
 > **19-11 (PC)**: reindexación automática/bajo demanda implementada en Ángel y conectada al CRUD PHP; pendiente validar en ejecución con la MariaDB/OpenRouter del entorno.
 > **26-11 (PC)**: worker de indexado automático en reposo — ver "Hecho hoy".
 > **02-12 (PC)**: saludo aislado sin búsqueda de productos; historial del widget prioritario (BD solo si el widget contiene el saludo inicial), contexto solo para seguimientos ambiguos, separación de perfil al consultar por una persona en foto, mensajes LLM estructurados, temperatura 0.65, respuestas de respaldo excluidas de memoria, detección de repetición por similitud y límite de historial alineado a 4000 caracteres.
+> **04-12 (PC)**: conversión USD/Bs integrada con DolarAPI Venezuela (`oficial` por defecto), caché en memoria y cálculo determinista de montos. Validación: `39/39` pruebas verdes y consulta real a DolarAPI confirmada.
 
 ## Mapa rápido
 
@@ -19,6 +20,8 @@
 | **Lovemakeup-3.0** (PHP tienda) | VM `/root/Lovemakeup-3.0` (rama `Local`) | `chat.php` y llave A en disco; falta commit de la pública + passconfig + despliegue (no hay clon en la PC) |
 
 ## ✅ Hecho hoy (no repetir)
+
+- [x] **(04-12, PC) Conversión de precios USD a bolívares con DolarAPI**: `main.py` consulta `https://ve.dolarapi.com/v1/dolares`, usa la fuente configurada `DOLAR_API_FUENTE=oficial` y conserva la tasa `DOLAR_API_CACHE_SEGUNDOS=300` segundos. Si el cliente pide convertir un monto, detecta `$`/`USD`/bolívares y calcula con `Decimal` el resultado exacto antes de pasarlo al prompt de `llm.py`; si no encuentra el monto, entrega la tasa vigente. `GET /api/tasa` expone fuente, tasa y fecha. Al fallar DolarAPI, el chat continúa sin bloquearse. Configuración nueva en `config.py` y `.env.example`. `pytest`: 39/39.
 
 - [x] **(26-11, PC) Worker de indexado automático (sustituye al reindexado externo)**: tarea async en el `lifespan` de `main.py` (`WORKER_ACTIVO=true`); despierta cada `WORKER_INTERVALO_SEGUNDOS` (300) y solo indexa si la app lleva `WORKER_INACTIVIDAD_SEGUNDOS` (600) sin atender `/api/chat` ni `/api/reindexar` (timestamp en memoria, re-chequeo por producto: si vuelve el tráfico, corta la pasada). Toma los congelados de la cola implícita (`db.traer_pendientes`: LEFT JOIN + `embedding IS NULL`, hasta `WORKER_LOTE`=10, orden por ID) y los indexa con la MISMA pool de `db.py` (`db.guardar_embedding`, upsert atómico: la fila entra CON vector, nunca NULL) reutilizando `seed.embed` — cero conexiones dedicadas, adiós doble pull. `/health` expone `pendientes_indexar`. Nuevo `seed.texto_de_producto` como contrato compartido del texto de embedding (seed.py y worker; test de contrato incluido). Errores del worker: log + corte de pasada (backoff natural), jamás tocan al chat. `pytest` 24/24. Falta: desplegar en el VPS (reiniciar uvicorn — settings cacheados), `texto_hash` para detectar ediciones (fase 2) y borrar el backup git local con el secreto (`git branch -D backup-antes-limpieza`) cuando ya no haga falta.
 

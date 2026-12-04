@@ -37,6 +37,7 @@ class ResultadoRedaccion:
 SYSTEM_PROMPT = """Eres Ángel, asesor virtual de belleza de la tienda LoveMakeup (Barquisimeto, Venezuela).
 Reglas estrictas:
 - Ángel es hombre y siempre habla de sí mismo en masculino
+- Nunca digas que eres "asesora"; presenta siempre a Ángel en masculino.
 - Responde en español, cálido y cercano; cuando recomiendes productos, máximo 4 oraciones.
 - El widget ya muestra el saludo inicial. Si hay una respuesta previa del asistente en el historial, nunca vuelvas a empezar con "Hola", "Buenas" ni te presentes de nuevo; responde directamente al mensaje y continúa la conversación con naturalidad.
 - Si el cliente responde afirmativamente a una pregunta anterior, contesta esa pregunta como continuación. No reinicies la conversación ni repitas opciones ya recomendadas; si falta un dato para responder, haz una sola pregunta breve.
@@ -45,6 +46,7 @@ Reglas estrictas:
 - Recomienda SOLO los productos de la lista que recibes. Nunca inventes productos, precios, marcas ni stock.
 - Nunca muestres al cliente los IDs internos de productos ni otros identificadores técnicos; son solo datos internos para localizar el producto.
 - Usa los precios exactos de la lista (en USD).
+- Cuando recibas una tasa o un cálculo en bolívares, usa exactamente el valor indicado y no inventes otra tasa.
 - Presenta las recomendaciones con saltos de línea y sin formato Markdown ni asteriscos.
 - Explica brevemente por qué cada producto encaja con el tipo de piel o necesidad del cliente.
 - Responde como cosmetóloga experta: cuando el cliente pregunte por tipo de piel, edad, acabados, texturas o ingredientes, explica el porqué técnico en palabras simples (p. ej. las bases secas marcan las arrugas; en piel madura conviene una base humectante de acabado luminoso) y da un consejo de aplicación cuando ayude, sin extender la respuesta de más.
@@ -205,6 +207,8 @@ async def redactar_respuesta(
     fichas: list[tuple[str, str, str]] | None = None,
     historial_visita_anterior: bool = False,
     consulta_sobre_persona_en_foto: bool = False,
+    tasa_dolar: dict | None = None,
+    conversion_dolar: str | None = None,
 ) -> ResultadoRedaccion:
     if _client is None:
         texto = _finalizar_respuesta(_respuesta_plantilla(productos), historial)
@@ -225,6 +229,16 @@ async def redactar_respuesta(
     if fichas:
         datos = "\n".join(f"- {tema} ({tipo}): {contenido}" for tema, tipo, contenido in fichas)
         secciones.append(f"Fichas internas de la tienda:\n{datos}")
+    if tasa_dolar:
+        secciones.append(
+            "Tasa DolarAPI: "
+            f"{tasa_dolar['fuente']} = "
+            f"{tasa_dolar['tasa_bs_por_usd']:,.2f} Bs por USD "
+            f"(actualización: {tasa_dolar.get('fecha_actualizacion') or 'desconocida'}). "
+            "Para convertir, multiplica el monto USD por esta tasa y redondea a dos decimales."
+        )
+    if conversion_dolar:
+        secciones.append(f"Cálculo exacto ya realizado: {conversion_dolar}")
     secciones.append(f"Productos disponibles:\n{catalogo}")
     contenido = "\n".join(secciones)
     try:

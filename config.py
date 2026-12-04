@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     worker_lote: int = 10                     # máx. productos por pasada
 
     cors_origins: str = "http://localhost,http://127.0.0.1"
+    dolar_api_url: str = "https://ve.dolarapi.com/v1/dolares"
+    dolar_api_fuente: str = "oficial"
+    dolar_api_cache_segundos: int = 300
+    dolar_api_timeout_segundos: float = 5.0
 
 
 @lru_cache

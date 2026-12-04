@@ -66,6 +66,12 @@ def test_detecta_piel_seca():
     assert p.categoria == "skincare"
 
 
+def test_detecta_consulta_de_conversion_dolar():
+    assert main._requiere_conversion_dolar("¿Cuánto son $25 en bolívares?")
+    assert main._buscar_monto_usd("¿Cuánto son $25 en bolívares?") == 25
+    assert not main._requiere_conversion_dolar("Quiero una base para piel seca")
+
+
 def test_brillo_en_zona_t_no_se_confunde_con_piel_grasa():
     assert extraer_perfil("ligero brillo en zona T").tipo_piel == "mixta"
     assert extraer_perfil("me brilla la cara").tipo_piel == "grasa"
